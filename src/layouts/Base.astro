@@ -16,6 +16,57 @@ const ogImage = new URL('/ogp.png', Astro.site);
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script is:inline>
+      // 古い HTML が、デプロイで消えた CSS/JS（/_astro/）を参照して読み込めなかったときの復旧。
+      // Service Worker の登録と precache を消して1回だけ読み直す（IndexedDB のデータには触れない）。
+      // 外部 JS が読めない状況でも動くよう、インラインで CSS より先に置く。
+      (function () {
+        var KEY = 'kazumemo:recover';
+        var recovering = false;
+        function recover() {
+          if (recovering || !navigator.onLine || !('serviceWorker' in navigator)) return;
+          try {
+            // 直したのにまだ読めない場合に無限リロードしないよう、1分以内の再実行はしない
+            var last = Number(sessionStorage.getItem(KEY) || 0);
+            if (Date.now() - last < 60000) return;
+            sessionStorage.setItem(KEY, String(Date.now()));
+          } catch (e) {
+            return;
+          }
+          recovering = true;
+          navigator.serviceWorker
+            .getRegistrations()
+            .then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            })
+            .then(function () {
+              return window.caches ? caches.keys() : [];
+            })
+            .then(function (keys) {
+              return Promise.all(
+                keys
+                  .filter(function (k) { return k.indexOf('precache') !== -1; })
+                  .map(function (k) { return caches.delete(k); }),
+              );
+            })
+            .catch(function () {})
+            .then(function () { location.reload(); });
+        }
+        // 読み込みエラーはバブリングしないので capture で拾う
+        window.addEventListener(
+          'error',
+          function (e) {
+            var el = e.target;
+            if (!el || el === window) return;
+            var url = el.tagName === 'LINK' ? el.href : el.tagName === 'SCRIPT' ? el.src : '';
+            if (url && new URL(url, location.href).origin === location.origin && url.indexOf('/_astro/') !== -1) {
+              recover();
+            }
+          },
+          true,
+        );
+      })();
+    </script>
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={pageUrl} />
