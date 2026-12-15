@@ -57,7 +57,7 @@ const suggestions = ['洗濯', '掃除', 'ゴミ出し', '朝食準備', '皿洗
       </div>
     </fieldset>
 
-    <fieldset class="field" style="border: none; margin: 0; padding: 0">
+    <fieldset class="field" style="border: none; margin: 0; padding: 0" id="users-field">
       <legend class="field-label" style="margin-bottom: 12px">カウントするユーザー</legend>
       <div class="toggle-grid" id="users"></div>
       <a href="/users/" class="text-link">
@@ -92,6 +92,7 @@ const suggestions = ['洗濯', '掃除', 'ゴミ出し', '朝食準備', '皿洗
 <script>
   import { avatar, byId, checkedValues, fromTemplate, pressedKeys, tagToggle, userToggle } from '../../lib/render';
   import { addItem, addTag, load, type User } from '../../lib/repo';
+  import { soloUser } from '../../lib/soloMode';
   import { getSelectedTag } from '../../lib/tagFilter';
 
   const form = byId<HTMLFormElement>('item-form');
@@ -187,7 +188,13 @@ const suggestions = ['洗濯', '掃除', 'ゴミ出し', '朝食準備', '皿洗
     // リストでタグを選んでいたら、そのタグを付けた状態で始める
     const current = getSelectedTag();
     for (const t of s.tags) addTagToggle(t.id, t.name, t.id, t.id === current);
-    if (users.length === 0) {
+    const solo = soloUser(s);
+    if (solo) {
+      // 1人用のときはユーザーを選ばせず、そのユーザーの項目として登録する
+      users = [solo];
+      usersBox.replaceChildren(userToggle(solo, true));
+      byId('users-field').hidden = true;
+    } else if (users.length === 0) {
       usersBox.replaceChildren(fromTemplate('tpl-no-users'));
     } else {
       // 初期状態は全員を選択しておく

@@ -108,6 +108,14 @@ import Base from '../layouts/Base.astro';
     <p class="note">ユーザーがいません。項目名をタップして追加できます。</p>
   </template>
 
+  <template id="tpl-empty-solo">
+    <div class="empty">
+      <h2>カウントする項目を追加</h2>
+      <p>回数を数えたいことを登録しましょう。</p>
+      <a class="btn-primary" href="/items/new/">項目を追加する</a>
+    </div>
+  </template>
+
   <template id="tpl-empty-users">
     <div class="empty">
       <h2>まずはユーザーを登録</h2>
@@ -149,6 +157,7 @@ import Base from '../layouts/Base.astro';
     type User,
   } from '../lib/repo';
   import { bindSortable } from '../lib/sortable';
+  import { soloUser } from '../lib/soloMode';
   import { getSelectedTag, setSelectedTag } from '../lib/tagFilter';
   import { toast } from '../lib/toast';
 
@@ -162,6 +171,8 @@ import Base from '../layouts/Base.astro';
   let structure = '';
   let stop = () => {};
   let snap: Snapshot | null = null;
+  // 1人用の UI で表示するユーザー。複数人用なら null
+  let solo: User | null = null;
   let pending: Snapshot | null = null;
   let lastDragEnd = 0;
 
@@ -198,17 +209,31 @@ import Base from '../layouts/Base.astro';
 
   async function count(btn: HTMLElement, item: Item, user: User, delta: 1 | -1) {
     const value = await bump(month, item.id, user.id, delta);
+    // 1人用のときは誰の回数か明らかなのでユーザー名を省く
+    const label = solo ? item.name : `${user.name}・${item.name}`;
     if (value === null) {
-      toast(`${user.name}・${item.name} は0回です`);
+      toast(`${label} は0回です`);
       return;
     }
     flash(btn, delta);
-    toast(`${user.name}・${item.name} ${delta > 0 ? '+1' : '−1'}（${value}回）`);
+    toast(`${label} ${delta > 0 ? '+1' : '−1'}（${value}回）`);
+  }
+
+  /** リストに出す項目。1人用のときはそのユーザーが参加している項目だけ */
+  function shownItems(s: Snapshot, tagId: string | null): Item[] {
+    const items = itemsWithTag(s, tagId);
+    return solo ? items.filter((i) => i.userIds.includes(solo!.id)) : items;
+  }
+
+  /** カードに並べるユーザー。1人用のときはそのユーザーだけ */
+  function cardMembers(s: Snapshot, item: Item): User[] {
+    return solo ? [solo] : membersOf(s, item);
   }
 
   // ユーザー・項目の構成が変わったときだけ DOM を作り直す（押下中のアニメーションを壊さないため）
   function build(s: Snapshot) {
     list.replaceChildren();
+    list.classList.toggle('is-solo', solo !== null);
     if (s.users.length === 0) {
       list.append(fromTemplate('tpl-empty-users'));
       return;
@@ -217,9 +242,9 @@ import Base from '../layouts/Base.astro';
       list.append(fromTemplate('tpl-empty-items'));
       return;
     }
-    const visible = itemsWithTag(s, selectedTag);
+    const visible = shownItems(s, selectedTag);
     if (visible.length === 0) {
-      list.append(fromTemplate('tpl-empty-tag'));
+      list.append(fromTemplate(solo && selectedTag === null ? 'tpl-empty-solo' : 'tpl-empty-tag'));
       return;
     }
     for (const item of visible) {
@@ -228,7 +253,7 @@ import Base from '../layouts/Base.astro';
       part(card, 'name').textContent = item.name;
       part<HTMLAnchorElement>(card, 'link').href = `/items/detail/?id=${encodeURIComponent(item.id)}`;
       const members = part(card, 'members');
-      const users = membersOf(s, item);
+      const users = cardMembers(s, item);
       if (users.length === 0) members.append(fromTemplate('tpl-no-members'));
       for (const user of users) {
         const member = fromTemplate('tpl-member');
@@ -249,7 +274,7 @@ import Base from '../layouts/Base.astro';
       const card = list.querySelector<HTMLElement>(`[data-item="${CSS.escape(item.id)}"]`);
       if (!card) continue;
       part(card, 'total').textContent = String(itemTotal(s, month, item));
-      for (const user of membersOf(s, item)) {
+      for (const user of cardMembers(s, item)) {
         const btn = card.querySelector<HTMLElement>(`[data-user="${CSS.escape(user.id)}"]`);
         if (!btn) continue;
         const n = countOf(s, month, item.id, user.id);
@@ -264,8 +289,8 @@ import Base from '../layouts/Base.astro';
   let scrolledTag: string | null | undefined;
   function renderTagBar(s: Snapshot) {
     const chips = [
-      { id: null, label: 'すべて', n: s.items.length },
-      ...s.tags.map((t) => ({ id: t.id, label: t.name, n: itemsWithTag(s, t.id).length })),
+      { id: null, label: 'すべて', n: shownItems(s, null).length },
+      ...s.tags.map((t) => ({ id: t.id, label: t.name, n: shownItems(s, t.id).length })),
     ];
     const key = JSON.stringify([selectedTag, chips]);
     if (key === tagBarKey) return;
@@ -296,6 +321,7 @@ import Base from '../layouts/Base.astro';
       pending = s;
       return;
     }
+    solo = soloUser(s);
     // 選択中のタグが削除されていたら「すべて」に戻す
     if (selectedTag !== null && !s.tags.some((t) => t.id === selectedTag)) {
       selectedTag = null;
@@ -305,6 +331,7 @@ import Base from '../layouts/Base.astro';
     renderTagSheet(s);
     const key = JSON.stringify([
       selectedTag,
+      solo?.id ?? null,
       s.users.map((u) => [u.id, u.name, u.color]),
       s.items.map((i) => [i.id, i.name, i.userIds, i.tagIds]),
     ]);

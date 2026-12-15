@@ -2,7 +2,10 @@
 import BottomNav from '../../components/BottomNav.astro';
 import ColorSwatches from '../../components/ColorSwatches.astro';
 import Icon from '../../components/Icon.astro';
+import Sheet from '../../components/Sheet.astro';
 import Toast from '../../components/Toast.astro';
+import UserDetailView from '../../components/UserDetailView.astro';
+import UserToggleTemplate from '../../components/UserToggleTemplate.astro';
 import Base from '../../layouts/Base.astro';
 ---
 
@@ -13,30 +16,45 @@ import Base from '../../layouts/Base.astro';
   </header>
 
   <main class="content with-nav" style="gap: 20px">
-    <form id="user-form" class="card" novalidate>
-      <label for="user-name" class="field-label">ユーザーを登録</label>
-      <div class="register-row">
-        <span class="avatar" id="draft-avatar" aria-hidden="true">?</span>
-        <input
-          id="user-name"
-          class="text-input"
-          type="text"
-          maxlength="20"
-          autocomplete="off"
-          enterkeyhint="done"
-          placeholder="例 たけし、けいこ、マーク"
-        />
-      </div>
-      <div class="register-foot">
-        <ColorSwatches name="color" />
-        <button type="submit" class="btn-primary" id="add-btn" disabled>追加</button>
-      </div>
-    </form>
-
-    <section class="list" aria-labelledby="user-count">
-      <h2 class="section-title" id="user-count"></h2>
-      <div class="list" id="user-list"></div>
+    <section class="card mode-card">
+      <label class="mode-switch">
+        <span class="mode-switch-text">
+          <span class="card-title">1人で使う</span>
+          <span class="sub" id="mode-sub"></span>
+        </span>
+        <input type="checkbox" class="switch" role="switch" id="solo-switch" />
+      </label>
+      <button type="button" class="text-link" id="solo-change" hidden>使うユーザーを変更</button>
     </section>
+
+    <div id="multi" style="display: contents">
+      <form id="user-form" class="card" novalidate>
+        <label for="user-name" class="field-label">ユーザーを登録</label>
+        <div class="register-row">
+          <span class="avatar" id="draft-avatar" aria-hidden="true">?</span>
+          <input
+            id="user-name"
+            class="text-input"
+            type="text"
+            maxlength="20"
+            autocomplete="off"
+            enterkeyhint="done"
+            placeholder="例 たけし、けいこ、マーク"
+          />
+        </div>
+        <div class="register-foot">
+          <ColorSwatches name="color" />
+          <button type="submit" class="btn-primary" id="add-btn" disabled>追加</button>
+        </div>
+      </form>
+
+      <section class="list" aria-labelledby="user-count">
+        <h2 class="section-title" id="user-count"></h2>
+        <div class="list" id="user-list"></div>
+      </section>
+    </div>
+
+    <UserDetailView editInProfile />
 
     <section class="card" aria-labelledby="backup-title">
       <h2 class="card-title" id="backup-title">バックアップ</h2>
@@ -48,6 +66,13 @@ import Base from '../../layouts/Base.astro';
       <input type="file" id="import-file" accept="application/json,.json" hidden />
     </section>
   </main>
+
+  <Sheet id="solo-sheet" title="1人で使う">
+    <p class="note">表示するユーザーを1人選んでください。リストや項目詳細がこのユーザーだけの表示になります。</p>
+    <div class="toggle-grid" id="solo-users" role="radiogroup" aria-label="ユーザー"></div>
+    <button type="button" class="btn-primary btn-block" id="solo-apply" disabled>決定</button>
+  </Sheet>
+  <UserToggleTemplate />
 
   <BottomNav active="users" />
   <Toast />
@@ -72,10 +97,12 @@ import Base from '../../layouts/Base.astro';
 <script>
   import { suggestColor } from '../../lib/colors';
   import { getSelectedMonth, monthLabel } from '../../lib/month';
-  import { byId, fromTemplate, initialOf, part, setColor } from '../../lib/render';
+  import { byId, fromTemplate, initialOf, part, setColor, userToggle } from '../../lib/render';
   import { backupFileName, exportBackup, importBackup } from '../../lib/backup';
   import { toast } from '../../lib/toast';
   import { addUser, countOf, itemsOf, userTotal, watch, type Snapshot, type User } from '../../lib/repo';
+  import { getSoloUserId, setSoloUserId, soloUser } from '../../lib/soloMode';
+  import { mountUserDetail } from '../../lib/userDetail';
 
   const month = getSelectedMonth();
   const form = byId<HTMLFormElement>('user-form');
@@ -115,7 +142,84 @@ import Base from '../../layouts/Base.astro';
     return top.n > 0 ? `いちばん多い：${top.name} ${top.n}回` : 'まだカウントがありません';
   }
 
+  // ---- 1人用／複数人用の切り替え ----
+  const soloSwitch = byId<HTMLInputElement>('solo-switch');
+  const soloSheet = byId<HTMLDialogElement>('solo-sheet');
+  const soloUsers = byId('solo-users');
+  const soloApply = byId<HTMLButtonElement>('solo-apply');
+  let snap: Snapshot | null = null;
+
+  const detail = mountUserDetail({
+    userId: getSoloUserId(),
+    // 1人用のユーザーを削除したら複数人用に戻す
+    onDeleted: () => {
+      setSoloUserId(null);
+      if (snap) render(snap);
+      toast('複数人用の表示に戻しました');
+    },
+  });
+
+  function renderMode(s: Snapshot) {
+    const solo = soloUser(s);
+    soloSwitch.checked = solo !== null;
+    soloSwitch.disabled = s.users.length === 0;
+    byId('mode-sub').textContent = solo
+      ? `${solo.name} だけを表示中`
+      : s.users.length === 0
+        ? 'ユーザーを登録すると使えます'
+        : '自分だけで使うときにリストを見やすくします';
+    byId('solo-change').hidden = solo === null || s.users.length < 2;
+    byId('multi').hidden = solo !== null;
+    detail.setUserId(solo?.id ?? null);
+  }
+
+  function syncSoloApply() {
+    soloApply.disabled = !soloUsers.querySelector('input:checked');
+  }
+
+  function openSoloSheet() {
+    if (!snap) return;
+    const current = getSoloUserId() ?? snap.users[0]?.id;
+    soloUsers.replaceChildren(
+      ...snap.users.map((u) => {
+        const el = userToggle(u, u.id === current);
+        const input = part<HTMLInputElement>(el, 'input');
+        input.type = 'radio';
+        input.name = 'solo-user';
+        return el;
+      }),
+    );
+    syncSoloApply();
+    soloSheet.showModal();
+  }
+
+  soloSwitch.addEventListener('change', () => {
+    if (soloSwitch.checked) {
+      // ユーザーを決定するまでは切り替えない
+      soloSwitch.checked = false;
+      openSoloSheet();
+      return;
+    }
+    setSoloUserId(null);
+    if (snap) render(snap);
+    window.scrollTo(0, 0);
+    toast('複数人用の表示にしました');
+  });
+  byId('solo-change').addEventListener('click', openSoloSheet);
+  soloUsers.addEventListener('change', syncSoloApply);
+  soloApply.addEventListener('click', () => {
+    const id = soloUsers.querySelector<HTMLInputElement>('input:checked')?.value;
+    if (!id || !snap) return;
+    setSoloUserId(id);
+    soloSheet.close();
+    render(snap);
+    window.scrollTo(0, 0);
+    toast('1人用の表示にしました');
+  });
+
   function render(s: Snapshot) {
+    snap = s;
+    renderMode(s);
     if (!colorTouched) {
       pickColor(suggestColor(s.users.map((u) => u.color)));
       syncDraft();

@@ -16,6 +16,9 @@ export function serviceWorker() {
         const { count, size, warnings } = await generateSW({
           globDirectory: outDir,
           globPatterns: ['**/*.{html,js,css,svg,png,ico,webmanifest}'],
+          // 画面遷移はネットワーク優先にする（public/sw-navigation.js）。precache より先に fetch を受けるよう先頭で読み込む
+          globIgnores: ['sw-navigation.js'],
+          importScripts: ['/sw-navigation.js'],
           swDest: join(outDir, 'sw.js'),
           mode: 'production',
           clientsClaim: true,
