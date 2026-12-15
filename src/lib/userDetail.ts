@@ -62,10 +62,9 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
   let id = opts.userId;
   const month = getSelectedMonth();
   const prevMonth = addMonths(month, -1);
-  const months = recentMonths(month, 6);
-  // 今日・昨日は選択中の月に関係なく実際の日付で数えるので、今月と先月のカウントも購読する
-  const thisMonth = currentMonth();
-  const watchMonths = [...new Set([...months, thisMonth, addMonths(thisMonth, -1)])];
+  let thisMonth: string;
+  let trendMonths: string[];
+  let unsubscribe: (() => void) | undefined;
   const sheet = byId<HTMLDialogElement>('edit-sheet');
   const editForm = byId<HTMLFormElement>('edit-form');
   const editName = byId<HTMLInputElement>('edit-name');
@@ -116,11 +115,11 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
 
   function renderDaily(s: Snapshot, u: User) {
     // 項目ごとの日別回数を合算して、ユーザーの1日あたりの合計にする
-    const values = new Array<number>(daysInMonth(month)).fill(0);
+    const values = new Array<number>(daysInMonth(thisMonth)).fill(0);
     for (const item of itemsOf(s, u)) {
-      dailyOf(s, month, item.id, u.id).forEach((n, i) => (values[i] += n));
+      dailyOf(s, thisMonth, item.id, u.id).forEach((n, i) => (values[i] += n));
     }
-    renderDailyChart(byId('trend-day'), month, [{ name: u.name, color: u.color, values }]);
+    renderDailyChart(byId('trend-day'), thisMonth, [{ name: u.name, color: u.color, values }]);
   }
 
   function renderTrend(s: Snapshot, u: User) {
@@ -134,30 +133,43 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
       return;
     }
 
-    const values = months.map((m) => userTotal(s, m, u));
+    const values = trendMonths.map((m) => userTotal(s, m, u));
     const max = Math.max(1, ...values);
     const box = byId('vbars');
-    box.setAttribute('aria-label', `月ごとの合計：${months.map((m, i) => `${shortMonthLabel(m)} ${values[i]}回`).join('、')}`);
+    box.setAttribute('aria-label', `月ごとの合計：${trendMonths.map((m, i) => `${shortMonthLabel(m)} ${values[i]}回`).join('、')}`);
     box.replaceChildren(
       ...values.map((v, i) => {
         const bar = fromTemplate('tpl-vbar');
-        bar.classList.toggle('is-current', i === months.length - 1);
+        bar.classList.toggle('is-current', i === trendMonths.length - 1);
         part(bar, 'value').textContent = String(v);
         part(bar, 'col').style.height = `${Math.round((v / max) * 130)}px`;
         return bar;
       }),
     );
     byId('vbars-labels').replaceChildren(
-      ...months.map((m, i) => {
+      ...trendMonths.map((m, i) => {
         const label = document.createElement('span');
         label.textContent = shortMonthLabel(m);
-        label.classList.toggle('is-current', i === months.length - 1);
+        label.classList.toggle('is-current', i === trendMonths.length - 1);
         return label;
       }),
     );
   }
 
   function render() {
+    const nowMonth = currentMonth();
+    if (nowMonth !== thisMonth) {
+      unsubscribe?.();
+      snap = null;
+      thisMonth = nowMonth;
+      trendMonths = recentMonths(thisMonth, 6);
+      const watchMonths = [...new Set([...trendMonths, month, prevMonth])];
+      unsubscribe = watch(watchMonths, (s) => {
+        snap = s;
+        render();
+      });
+      return;
+    }
     if (!snap) return;
     user = id === null ? undefined : snap.users.find((u) => u.id === id);
     byId('detail').hidden = !user;
@@ -229,10 +241,7 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
     if (document.visibilityState === 'visible') render();
   });
 
-  watch(watchMonths, (s) => {
-    snap = s;
-    render();
-  });
+  render();
 
   return {
     setUserId(next) {
