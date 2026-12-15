@@ -67,11 +67,13 @@ import Base from '../../layouts/Base.astro';
         <label for="edit-name" class="field-label">項目名</label>
         <input id="edit-name" class="text-input" type="text" maxlength="30" autocomplete="off" />
       </div>
-      <fieldset class="field" style="border: none; margin: 0; padding: 0">
-        <legend class="field-label" style="margin-bottom: 12px">カウントするユーザー</legend>
-        <div class="toggle-grid" id="edit-users"></div>
-      </fieldset>
-      <p class="note">ユーザーをはずしても、これまでのカウントは残ります。</p>
+      <div id="edit-users-field" style="display: contents">
+        <fieldset class="field" style="border: none; margin: 0; padding: 0">
+          <legend class="field-label" style="margin-bottom: 12px">カウントするユーザー</legend>
+          <div class="toggle-grid" id="edit-users"></div>
+        </fieldset>
+        <p class="note">ユーザーをはずしても、これまでのカウントは残ります。</p>
+      </div>
       <fieldset class="field" style="border: none; margin: 0; padding: 0">
         <legend class="field-label" style="margin-bottom: 12px">タグ</legend>
         <div class="chips" id="edit-tags"></div>
@@ -125,6 +127,7 @@ import Base from '../../layouts/Base.astro';
     type Item,
     type Snapshot,
   } from '../../lib/repo';
+  import { soloUser } from '../../lib/soloMode';
 
   const id = new URLSearchParams(location.search).get('id') ?? '';
   const month = getSelectedMonth();
@@ -138,6 +141,8 @@ import Base from '../../layouts/Base.astro';
   let snap: Snapshot | null = null;
   let item: Item | undefined;
   let range: 'month' | 'day' = 'month';
+  // 1人用の UI のときは true（ユーザー別の表示を出さない）
+  let isSolo = false;
 
   function span(className: string, color?: string): HTMLElement {
     const el = document.createElement('span');
@@ -155,8 +160,11 @@ import Base from '../../layouts/Base.astro';
     byId('edit-btn').hidden = !item;
     if (!item) return;
     const it = item;
+    const solo = soloUser(s);
+    isSolo = solo !== null;
 
-    const rows = membersOf(s, it)
+    // 1人用のときはそのユーザーの回数だけを集計する
+    const rows = (solo ? [solo] : membersOf(s, it))
       .map((user) => ({ user, value: countOf(s, month, it.id, user.id) }))
       .sort((a, b) => b.value - a.value);
     const total = rows.reduce((sum, r) => sum + r.value, 0);
@@ -164,7 +172,7 @@ import Base from '../../layouts/Base.astro';
     const pct = (v: number) => (total > 0 ? Math.round((v / total) * 100) : 0);
 
     byId('name').textContent = it.name;
-    byId('sub').textContent = `${monthLabel(month)}・${rows.length}人でカウント中`;
+    byId('sub').textContent = solo ? monthLabel(month) : `${monthLabel(month)}・${rows.length}人でカウント中`;
     byId('tags').replaceChildren(
       ...tagsOf(s, it).map((t) => {
         const el = span('mini-tag');
@@ -172,13 +180,16 @@ import Base from '../../layouts/Base.astro';
         return el;
       }),
     );
-    byId('users-title').textContent = `ユーザー別（${shortMonthLabel(month)}）`;
+    byId('users-title').textContent = solo ? `${shortMonthLabel(month)}の回数` : `ユーザー別（${shortMonthLabel(month)}）`;
     byId('total').textContent = String(total);
     byId('no-members').hidden = rows.length > 0;
     byId('trend-card').hidden = rows.length === 0;
 
+    byId('urows').hidden = isSolo;
+    byId('legend').hidden = isSolo;
+    byId('members-btn').hidden = isSolo;
     const share = byId('share');
-    share.hidden = rows.length === 0;
+    share.hidden = rows.length === 0 || isSolo;
     share.setAttribute('aria-label', `割合：${rows.map((r) => `${r.user.name} ${pct(r.value)}%`).join('、')}`);
     share.replaceChildren(
       ...rows
@@ -264,13 +275,14 @@ import Base from '../../layouts/Base.astro';
   });
 
   function syncSave() {
-    saveBtn.disabled = !editName.value.trim() || checkedValues(editUsers).length === 0;
+    saveBtn.disabled = !editName.value.trim() || (!isSolo && checkedValues(editUsers).length === 0);
   }
 
   function openSheet() {
     if (!snap || !item) return;
     const members = new Set(item.userIds);
     editName.value = item.name;
+    byId('edit-users-field').hidden = isSolo;
     editUsers.replaceChildren(...snap.users.map((u) => userToggle(u, members.has(u.id))));
     if (snap.tags.length === 0) {
       const note = span('note');
@@ -305,8 +317,15 @@ import Base from '../../layouts/Base.astro';
     e.preventDefault();
     if (!item) return;
     const name = editName.value.trim();
+    if (!name) return;
+    // 1人用のときはメンバーを変えない
+    if (isSolo) {
+      await updateItem(id, { name, tagIds: pressedKeys(editTags) });
+      sheet.close();
+      return;
+    }
     const checked = new Set(checkedValues(editUsers));
-    if (!name || checked.size === 0) return;
+    if (checked.size === 0) return;
     // 既存メンバーの並び順を保ち、新しく追加した人は後ろに足す
     const userIds = [
       ...item.userIds.filter((u) => checked.has(u)),

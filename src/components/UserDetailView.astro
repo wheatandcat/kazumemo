@@ -1,0 +1,114 @@
+---
+/**
+ * ユーザー詳細の表示（ユーザー詳細画面と、1人用のユーザータブで共用）。
+ * 処理は src/lib/userDetail.ts の mountUserDetail で行う。
+ */
+import ColorSwatches from './ColorSwatches.astro';
+import Icon from './Icon.astro';
+import Sheet from './Sheet.astro';
+
+interface Props {
+  /** 編集ボタンをプロフィールの横に置く（ヘッダーに置けない画面用） */
+  editInProfile?: boolean;
+}
+
+const { editInProfile = false } = Astro.props;
+---
+
+<div id="detail" style="display: contents" hidden>
+  <section class="profile">
+    <span class="avatar" style="--s: 72px" id="avatar"></span>
+    <div class="profile-text">
+      <span class="profile-name" id="name"></span>
+      <span class="sub" id="sub"></span>
+    </div>
+    {
+      editInProfile && (
+        <button type="button" class="bar-btn profile-edit" aria-label="ユーザーを編集" id="edit-btn">
+          <Icon name="edit" size={20} />
+        </button>
+      )
+    }
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">項目別のカウント</h2>
+      <div class="tabs" role="tablist" aria-label="期間">
+        <button type="button" class="tab" role="tab" data-tab="today" aria-selected="true">今日</button>
+        <button type="button" class="tab" role="tab" data-tab="yesterday" aria-selected="false">昨日</button>
+        <button type="button" class="tab" role="tab" data-tab="month" aria-selected="false">今月</button>
+        <button type="button" class="tab" role="tab" data-tab="prev" aria-selected="false">先月</button>
+      </div>
+    </div>
+    <div class="hbars" role="img" id="hbars"></div>
+    <p class="note" id="hbars-empty" hidden>参加している項目はありません。</p>
+  </section>
+
+  <section class="card stats">
+    <div class="stat">
+      <span class="stat-label" id="today-label"></span>
+      <span class="stat-value"><b id="today"></b><span>回</span></span>
+    </div>
+    <div class="stat">
+      <span class="stat-label" id="yesterday-label"></span>
+      <span class="stat-value"><b id="yesterday"></b><span>回</span></span>
+    </div>
+  </section>
+
+  <section class="card stats">
+    <div class="stat">
+      <span class="stat-label" id="total-label"></span>
+      <span class="stat-value"><b id="total"></b><span>回</span></span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">先月との差</span>
+      <span class="stat-value"><b id="diff"></b><span>回</span></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">合計の推移</h2>
+      <div class="tabs" role="tablist" aria-label="推移の単位">
+        <button type="button" class="tab" role="tab" data-range="month" aria-selected="true">月ごと</button>
+        <button type="button" class="tab" role="tab" data-range="day" aria-selected="false">日ごと</button>
+      </div>
+    </div>
+    <div id="trend-month">
+      <div class="vbars" role="img" id="vbars"></div>
+      <div class="axis-labels" id="vbars-labels" aria-hidden="true"></div>
+    </div>
+    <div class="daily" id="trend-day" hidden></div>
+  </section>
+</div>
+
+<Sheet id="edit-sheet" title="ユーザーを編集">
+  <form class="sheet-form" id="edit-form" novalidate>
+    <div class="field">
+      <label for="edit-name" class="field-label">名前</label>
+      <input id="edit-name" class="text-input" type="text" maxlength="20" autocomplete="off" />
+    </div>
+    <div class="field">
+      <span class="field-label">アイコンの色</span>
+      <ColorSwatches name="edit-color" />
+    </div>
+    <button type="submit" class="btn-primary btn-block" id="save-btn">保存する</button>
+    <button type="button" class="btn-danger" id="delete-btn">このユーザーを削除</button>
+  </form>
+</Sheet>
+
+<template id="tpl-hbar">
+  <div class="hbar">
+    <span class="hbar-name" data-part="name"></span>
+    <span class="track"><span class="fill" data-part="fill"></span></span>
+    <span class="hbar-value" data-part="value"></span>
+  </div>
+</template>
+
+<template id="tpl-vbar">
+  <div class="vbar">
+    <span class="vbar-value" data-part="value"></span>
+    <span class="vbar-col" data-part="col"></span>
+  </div>
+</template>

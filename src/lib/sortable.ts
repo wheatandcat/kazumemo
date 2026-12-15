@@ -23,10 +23,20 @@ export function bindSortable(list: HTMLElement, opts: Options): () => boolean {
   const holdMs = opts.holdMs ?? 450;
   let timer: number | undefined;
   let press: { x: number; y: number; card: HTMLElement } | null = null;
-  let drag: { card: HTMLElement; placeholder: HTMLElement; offsetY: number; y: number; raf: number } | null = null;
+  let drag: {
+    card: HTMLElement;
+    placeholder: HTMLElement;
+    offsetX: number;
+    offsetY: number;
+    x: number;
+    y: number;
+    raf: number;
+  } | null = null;
   let suppressClick = false;
 
   const cards = () => Array.from(list.querySelectorAll<HTMLElement>(`:scope > ${opts.item}`));
+  // 複数列のグリッド表示（1人用のリスト）では左右の位置でも入れ替える
+  const isGrid = () => getComputedStyle(list).display === 'grid';
 
   const cancelPress = () => {
     clearTimeout(timer);
@@ -37,12 +47,16 @@ export function bindSortable(list: HTMLElement, opts: Options): () => boolean {
 
   const move = () => {
     if (!drag) return;
-    const { card, placeholder, y } = drag;
+    const { card, placeholder, x, y } = drag;
+    const grid = isGrid();
     card.style.top = `${y - drag.offsetY}px`;
+    if (grid) card.style.left = `${x - drag.offsetX}px`;
     const others = cards().filter((c) => c !== card);
     const before = others.find((c) => {
       const r = c.getBoundingClientRect();
-      return y < r.top + r.height / 2;
+      if (!grid) return y < r.top + r.height / 2;
+      // 上の行にいるか、同じ行でカードの左半分にいれば、そのカードの前に入れる
+      return y < r.top || (y <= r.bottom && x < r.left + r.width / 2);
     });
     if (before) {
       if (placeholder.nextElementSibling !== before) list.insertBefore(placeholder, before);
@@ -66,7 +80,7 @@ export function bindSortable(list: HTMLElement, opts: Options): () => boolean {
     drag.raf = requestAnimationFrame(tick);
   };
 
-  const start = (card: HTMLElement, y: number) => {
+  const start = (card: HTMLElement, x: number, y: number) => {
     const rect = card.getBoundingClientRect();
     const placeholder = document.createElement('div');
     placeholder.className = 'sort-placeholder';
@@ -84,7 +98,15 @@ export function bindSortable(list: HTMLElement, opts: Options): () => boolean {
     navigator.vibrate?.(20);
     timer = undefined;
     press = null;
-    drag = { card, placeholder, offsetY: y - rect.top, y, raf: requestAnimationFrame(tick) };
+    drag = {
+      card,
+      placeholder,
+      offsetX: x - rect.left,
+      offsetY: y - rect.top,
+      x,
+      y,
+      raf: requestAnimationFrame(tick),
+    };
   };
 
   const end = () => {
@@ -110,12 +132,13 @@ export function bindSortable(list: HTMLElement, opts: Options): () => boolean {
     press = { x: e.clientX, y: e.clientY, card };
     card.classList.add('is-holding');
     timer = window.setTimeout(() => {
-      if (press) start(press.card, press.y);
+      if (press) start(press.card, press.x, press.y);
     }, holdMs);
   });
 
   window.addEventListener('pointermove', (e) => {
     if (drag) {
+      drag.x = e.clientX;
       drag.y = e.clientY;
       move();
     } else if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > MOVE_TOLERANCE) {
