@@ -1,0 +1,147 @@
+name: Preview
+
+# PR ごとに本番に影響しない Preview（wrangler versions upload --preview-alias）を作り、
+# その URL に対してスモークテストを実行する。チェック名 smoke-preview を ruleset の必須チェックにする。
+on:
+  pull_request:
+  # deploy.yml が作成する revert PR 用（GITHUB_TOKEN 起因の pull_request ではワークフローが起動しないため）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write # Preview URL のコメント
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-preview:
+    name: smoke-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # pull_request ではマージ後の状態（merge commit）を Preview にする
+      EXPECTED_SHA: ${{ github.sha }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # fork からの PR などで secrets が使えない場合は、スキップではなく失敗にする（必須チェックを素通りさせない）
+      - name: Check secrets
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID が使えないため Preview を作成できません"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Build
+        run: |
+          npm run build
+          printf '{"sha":"%s"}\n' "${EXPECTED_SHA}" > dist/version.json
+
+      - name: Resolve PR number
+        id: pr
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          number="${PR_NUMBER}"
+          if [ -z "${number}" ]; then
+            number=$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${GITHUB_REF_NAME}" --state open --json number -q '.[0].number')
+          fi
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+          # Preview alias は DNS ラベルになるので英小文字・数字・ハイフンのみ
+          if [ -n "${number}" ]; then
+            echo "alias=pr-${number}" >> "$GITHUB_OUTPUT"
+          else
+            echo "alias=sha-${EXPECTED_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 本番には反映されない（versions upload はデプロイしない）
+      - name: Upload preview version
+        id: upload
+        env:
+          ALIAS: ${{ steps.pr.outputs.alias }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.json
+        run: |
+          npx wrangler versions upload --preview-alias "${ALIAS}" --message "preview ${ALIAS} ${EXPECTED_SHA}"
+          url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // .preview_url // empty' "${WRANGLER_OUTPUT_FILE_PATH}" | tail -n 1)
+          if [ -z "${url}" ]; then
+            echo "::error::Preview URL を取得できませんでした（wrangler.jsonc の preview_urls を確認）"
+            exit 1
+          fi
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+          echo "Preview: ${url}"
+
+      # Preview URL が今回のビルドを配信するまで待つ
+      - name: Wait for preview
+        env:
+          PREVIEW_URL: ${{ steps.upload.outputs.url }}
+        run: |
+          for i in $(seq 1 20); do
+            live_sha=$(curl -fsS -H 'Cache-Control: no-cache' "${PREVIEW_URL}/version.json?ts=$(date +%s)" | jq -r '.sha // empty' || true)
+            echo "attempt ${i}: live=${live_sha:-<none>} expected=${EXPECTED_SHA}"
+            if [ "${live_sha}" = "${EXPECTED_SHA}" ]; then
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::Preview URL のコミットSHAがビルド対象と一致しませんでした"
+          exit 1
+
+      - name: Run smoke test
+        id: smoke
+        run: npm run test:smoke
+        env:
+          BASE_URL: ${{ steps.upload.outputs.url }}
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report-preview
+          path: test-results/
+          retention-days: 7
+
+      - name: Report preview URL
+        if: always() && steps.upload.outputs.url != ''
+        env:
+          PREVIEW_URL: ${{ steps.upload.outputs.url }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "${SMOKE_OUTCOME}" in
+            success) result="✅ スモークテスト OK" ;;
+            failure) result="❌ スモークテスト NG" ;;
+            *) result="⚠️ スモークテスト未実行（${SMOKE_OUTCOME:-skipped}）" ;;
+          esac
+          marker='<!-- kazumemo-preview -->'
+          body=$(printf '%s\n' "${marker}" "**Preview**: ${PREVIEW_URL}" "" \
+            "${result}（${EXPECTED_SHA:0:7} / [ログ](${RUN_URL})）")
+          echo "${body}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "${PR_NUMBER}" ]; then
+            exit 0
+          fi
+          # 既存のコメントがあれば更新し、PR にコメントが増え続けないようにする
+          comment_id=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id" | head -n 1 || true)
+          if [ -n "${comment_id}" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" -f body="${body}" > /dev/null \
+              || echo "::warning::PR コメントを更新できませんでした"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="${body}" > /dev/null \
+              || echo "::warning::PR にコメントできませんでした"
+          fi

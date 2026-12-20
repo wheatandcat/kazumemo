@@ -11,10 +11,11 @@ Node.js 22 以上。
 - `npm run dev` — 開発サーバー（http://localhost:4321）。Service Worker は登録されない
 - `npm run build` — `astro check`（型チェック）+ 本番ビルド。`dist/` に出力し `sw.js` を生成
 - `npm run preview` — 本番ビルドの確認。Service Worker / オフライン動作の確認はこちらで行う
-- `npm run deploy` — ビルドして Cloudflare Workers Static Assets にデプロイ（`wrangler.jsonc`）
+- `npm run test:smoke` — Playwright のスモークテスト（`tests/smoke/`）。`npm run build` 後に実行し、未指定なら `npm run preview` を起動して対象にする。`BASE_URL` で任意の URL に対して実行
+- `npm run deploy` — ビルドして Cloudflare Workers Static Assets に手動デプロイ（`wrangler.jsonc`）。通常は main への push で GitHub Actions（`deploy.yml`）がデプロイ・本番スモークテストを行う
 - `npm run generate-pwa-assets` — `public/icon.svg` からアイコン一式を再生成（`public/` の PNG/ICO を上書きするので注意）
 
-テスト・リンターは無い。変更の検証は `npm run build`（型チェック）で行う。
+リンターは無い。変更の検証は `npm run build`（型チェック）と `npm run test:smoke` で行う。画面の文言や要素（id・見出し）を変えたらスモークテストも合わせて直す（PR の `smoke-preview` と本番検証で使われ、失敗すると自動 revert PR の対象になる）。
 
 ## アーキテクチャ
 
