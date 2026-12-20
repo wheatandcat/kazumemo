@@ -23,27 +23,33 @@ jobs:
     env:
       # pull_request ではマージ後の状態（merge commit）を Preview にする
       EXPECTED_SHA: ${{ github.sha }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      GH_TOKEN: ${{ github.token }}
+      # Cloudflare のトークンや GH_TOKEN はジョブ全体には渡さず、必要なステップだけに渡す。
+      # npm ci / build / スモークテストでは PR のコード（更新された依存パッケージ）が動くため、そこから読めないようにする
     steps:
       # fork からの PR などで secrets が使えない場合は、スキップではなく失敗にする（必須チェックを素通りさせない）
       - name: Check secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
             echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID が使えないため Preview を作成できません"
             exit 1
           fi
 
+      # トークンを .git/config に残さない（依存パッケージのスクリプトから読めないようにする）
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
 
+      # 依存パッケージのインストールスクリプトは実行しない
       - name: Install
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
@@ -56,6 +62,7 @@ jobs:
       - name: Resolve PR number
         id: pr
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           number="${PR_NUMBER}"
@@ -74,6 +81,8 @@ jobs:
       - name: Upload preview version
         id: upload
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ALIAS: ${{ steps.pr.outputs.alias }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.json
         run: |
@@ -118,6 +127,7 @@ jobs:
       - name: Report preview URL
         if: always() && steps.upload.outputs.url != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           PREVIEW_URL: ${{ steps.upload.outputs.url }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
