@@ -28,17 +28,21 @@ jobs:
       DEPLOY_SHA: ${{ github.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      # トークンを .git/config に残さない（依存パッケージのスクリプトから読めないようにする）
+      # （revert PR 作成時だけ gh auth setup-git で認証する）
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
 
+      # 依存パッケージのインストールスクリプトは実行しない
       - name: Install
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         id: build
@@ -92,6 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
