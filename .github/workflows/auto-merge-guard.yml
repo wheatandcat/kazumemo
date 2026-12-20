@@ -1,0 +1,68 @@
+name: Auto-merge guard
+
+# 自動マージの対象は依存パッケージの更新（package.json / package-lock.json / .node-version）だけに限定する。
+# auto-merge が有効な PR がそれ以外のファイルを変更している場合は auto-merge を外し、PR 止まりにして通知する。
+# ※ 本来は auto-merge を付ける側（home-server）で判定する。これはその漏れを拾うための保険。
+on:
+  pull_request:
+    types: [auto_merge_enabled, opened, reopened, synchronize]
+
+permissions:
+  contents: write # auto-merge の解除
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: auto-merge-guard
+    if: github.event.pull_request.auto_merge != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+    steps:
+      - name: Check changed files
+        id: check
+        run: |
+          files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
+          outside=$(grep -vxE 'package\.json|package-lock\.json|\.node-version' <<< "${files}" || true)
+          if [ -z "${outside}" ]; then
+            echo "自動マージ対象のファイルのみの変更です"
+            exit 0
+          fi
+          echo "対象外のファイル:"
+          echo "${outside}"
+          {
+            echo 'outside<<EOF'
+            echo "${outside}" | head -n 10
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+          gh pr merge "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --disable-auto
+          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "$(printf '%s\n' \
+            "自動マージの対象外のファイルを変更しているため、auto-merge を解除しました。内容を確認して手動でマージしてください。" "" \
+            '```' "${outside}" '```')"
+
+      - name: Notify Telegram
+        if: steps.check.outputs.outside != '' || failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          OUTSIDE: ${{ steps.check.outputs.outside }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_CHAT_ID}" ]; then
+            echo "Telegram の secrets が未設定のため通知をスキップ"
+            exit 0
+          fi
+          text=$(printf '%s\n' "⏸ ${REPO} auto-merge を解除（PR止まり）" "#${PR_NUMBER} ${PR_TITLE}" \
+            "対象外の変更:" "${OUTSIDE:-（判定に失敗）}" "${PR_URL}")
+          curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${text}" \
+            -o /dev/null

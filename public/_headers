@@ -5,3 +5,6 @@
   Cache-Control: no-cache
 /manifest.webmanifest
   Cache-Control: no-cache
+# デプロイ中のコミット SHA（GitHub Actions が出力し、本番反映の確認に使う）
+/version.json
+  Cache-Control: no-cache

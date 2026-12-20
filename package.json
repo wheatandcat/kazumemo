@@ -9,10 +9,13 @@
     "preview": "astro preview",
     "astro": "astro",
     "generate-pwa-assets": "pwa-assets-generator",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test:smoke": "playwright test"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
     "@vite-pwa/assets-generator": "^2.0.0",
     "typescript": "^6.0.3",
     "workbox-build": "^7.4.1",

@@ -42,12 +42,25 @@ npm run dev       # 開発サーバー（http://localhost:4321）
 | `npm run dev` | 開発サーバーを起動（Service Worker は登録されません） |
 | `npm run build` | 型チェック（`astro check`）と本番ビルド。`dist/` に出力し `sw.js` も生成 |
 | `npm run preview` | 本番ビルドをローカルで確認（Service Worker の動作確認はこちら） |
-| `npm run deploy` | ビルドして Cloudflare にデプロイ |
+| `npm run test:smoke` | Playwright のスモークテスト（`npm run build` 後に実行。`BASE_URL` を指定するとその URL に対して実行） |
+| `npm run deploy` | ビルドして Cloudflare に手動デプロイ（通常は GitHub Actions が行う） |
 | `npm run generate-pwa-assets` | `public/icon.svg` からアイコン一式を生成（※後述） |
 
 ## デプロイ
 
-Cloudflare Workers の Static Assets で `dist/` を配信しています（設定は `wrangler.jsonc`）。
+Cloudflare Workers の Static Assets で `dist/` を配信しています（設定は `wrangler.jsonc`）。デプロイは GitHub Actions が行います。
+
+| ワークフロー | タイミング | 内容 |
+|---|---|---|
+| `ci.yml`（`ci`） | PR / main への push | `npm ci` → `npm run build` |
+| `preview.yml`（`smoke-preview`） | PR | `wrangler versions upload --preview-alias pr-<番号>` で本番に影響しない Preview を作り、スモークテストを実行。Preview URL は PR にコメント |
+| `deploy.yml` | main への push | ビルド → `dist/version.json`（コミット SHA）を出力 → `wrangler deploy` → 本番の `/version.json` を確認 → 本番でスモークテスト。失敗時は `auto-revert/<sha>` の revert PR を作成（マージは手動）。結果は Telegram に通知 |
+| `auto-merge-guard.yml` | auto-merge が有効な PR | `package.json` / `package-lock.json` / `.node-version` 以外を変更していたら auto-merge を解除して通知 |
+
+スモークテスト（`tests/smoke/`）のデータはテスト用ブラウザの IndexedDB にだけ保存されるので、本番に対して実行しても影響はありません。
+`.npmrc` の `min-release-age` で、公開から7日未満のパッケージは解決しないようにしています。
+
+手動でデプロイする場合:
 
 ```sh
 npx wrangler login   # 初回のみ
