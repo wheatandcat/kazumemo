@@ -136,9 +136,76 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
   await open(page, userHref!);
   await expect(page.getByRole('heading', { name: 'ユーザーが見つかりません' })).toBeHidden();
   await expect(page.getByText('スモーク').first()).toBeVisible();
+  for (const [tab, period, total] of [
+    ['今日', '今日', '1'],
+    ['昨日', '昨日', '0'],
+    ['今月', '2026年12月', '1'],
+    ['先月', '2026年11月', '0'],
+  ]) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+    const heading = `${period}の内訳　計${total}回`;
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.locator('#hbars')).toHaveAccessibleName(new RegExp(`${period}の内訳\\s+計${total}回`));
+    await expect(page.locator('#hbars .hbar-value')).toHaveText(total);
+  }
 
   await page.waitForLoadState('networkidle').catch(() => undefined);
   expect(errors, 'ブラウザでエラーが発生している').toEqual([]);
+});
+
+test('狭い画面で両方のユーザー画面に期間と内訳の合計が収まる', async ({ page }) => {
+  const today = Date.parse('2027-02-03T12:00:00+09:00');
+  await page.clock.setFixedTime(new Date(today));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page, '/users/');
+
+  // 大きな合計も通常の復元経路から用意する。今日の4回は2項目に分ける。
+  const fields = { createdAt: today, updatedAt: today, deletedAt: null, syncedAt: 0 };
+  const user = { ...fields, id: 'user', name: 'スモーク', color: '#667755' };
+  const items = ['掃除', '洗濯'].map((name, i) => ({
+    ...fields, id: name, name, userIds: [user.id], tagIds: [], sortOrder: i,
+  }));
+  function events(date: string, itemId: string, count: number) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `${date}-${itemId}-${i}`, itemId, userId: user.id, month: date.slice(0, 7),
+      delta: 1, at: Date.parse(`${date}T10:00:00+09:00`), deviceId: 'test', syncedAt: 0,
+    }));
+  }
+  const backup = {
+    app: 'kazumemo', schemaVersion: 3, exportedAt: today, users: [user], items, tags: [],
+    events: [
+      ...events('2027-02-03', '掃除', 1), ...events('2027-02-03', '洗濯', 3),
+      ...events('2027-02-01', '掃除', 96), ...events('2027-01-01', '洗濯', 1000),
+    ],
+  };
+  await page.locator('#import-file').setInputFiles({
+    name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect(page.locator('#user-count')).toHaveText('登録済み・1人');
+  await page.locator('#user-list .user-row').click();
+
+  for (const mode of ['複数人用', '1人用']) {
+    if (mode === '1人用') {
+      await open(page, '/users/');
+      await page.getByRole('switch').click();
+      await page.getByRole('button', { name: '決定' }).click();
+      await open(page, '/users/');
+    }
+    const tabs = page.getByRole('tablist', { name: '期間' });
+    for (const [period, total, rows] of [
+      ['今日', 4, ['3', '1']], ['昨日', 0, ['0', '0']],
+      ['今月', 100, ['97', '3']], ['先月', 1000, ['1000', '0']],
+    ] as const) {
+      if (period !== '今日') await tabs.getByRole('tab', { name: period }).click();
+      const heading = page.getByRole('heading', { name: `${period}の内訳　計${total}回` });
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      await expect(tabs).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('#hbars .hbar-value')).toHaveText([...rows]);
+      const h = (await heading.boundingBox())!;
+      const t = (await tabs.boundingBox())!;
+      expect(h.x + h.width <= t.x || h.y + h.height <= t.y).toBe(true);
+    }
+  }
 });
 
 test('月をまたいで復帰すると今月だけが切り替わる', async ({ page }) => {
