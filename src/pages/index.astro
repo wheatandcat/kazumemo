@@ -136,7 +136,7 @@ import Base from '../layouts/Base.astro';
 <script>
   import { bindHorizontalScroll } from '../lib/hscroll';
   import { bindCounter } from '../lib/longpress';
-  import { MONTH_EVENT, getSelectedMonth } from '../lib/month';
+  import { MONTH_EVENT, currentMonth, getSelectedMonth, setSelectedMonth } from '../lib/month';
   import { byId, fromTemplate, initialOf, part, pressedKeys, setColor, tagToggle } from '../lib/render';
   import {
     addTag,
@@ -166,6 +166,7 @@ import Base from '../layouts/Base.astro';
   const tagChips = byId('tag-chips');
   bindHorizontalScroll(tagScroll);
   const tagbar = document.querySelector<HTMLElement>('.tagbar')!;
+  let calendarMonth = currentMonth();
   let month = getSelectedMonth();
   let selectedTag = getSelectedTag();
   let structure = '';
@@ -208,6 +209,7 @@ import Base from '../layouts/Base.astro';
   }
 
   async function count(btn: HTMLElement, item: Item, user: User, delta: 1 | -1) {
+    refreshMonth();
     const value = await bump(month, item.id, user.id, delta);
     // 1人用のときは誰の回数か明らかなのでユーザー名を省く
     const label = solo ? item.name : `${user.name}・${item.name}`;
@@ -479,7 +481,22 @@ import Base from '../layouts/Base.astro';
     stop = watch([month], render);
   }
 
+  // 前回の今月を表示していたときだけ、表示と記録先を新しい今月にそろえる。
+  function refreshMonth() {
+    const now = currentMonth();
+    if (calendarMonth === now) return;
+    const wasCurrent = month === calendarMonth;
+    calendarMonth = now;
+    if (wasCurrent) setSelectedMonth(now);
+  }
+
+  window.addEventListener('pageshow', refreshMonth);
+  window.addEventListener('focus', refreshMonth);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshMonth();
+  });
   window.addEventListener(MONTH_EVENT, (e) => {
+    calendarMonth = currentMonth();
     month = (e as CustomEvent<string>).detail;
     start();
   });
