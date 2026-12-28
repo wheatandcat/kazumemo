@@ -17,16 +17,20 @@ import Icon from './Icon.astro';
 
   for (const root of document.querySelectorAll<HTMLElement>('[data-month-switch]')) {
     const label = root.querySelector<HTMLElement>('[data-month-label]')!;
+    let month = getSelectedMonth();
     const sync = () => {
-      label.textContent = monthLabel(getSelectedMonth());
+      label.textContent = monthLabel(month);
     };
     root.querySelector('[data-month-prev]')!.addEventListener('click', () => {
-      setSelectedMonth(addMonths(getSelectedMonth(), -1));
+      setSelectedMonth(addMonths(month, -1));
     });
     root.querySelector('[data-month-next]')!.addEventListener('click', () => {
-      setSelectedMonth(addMonths(getSelectedMonth(), 1));
+      setSelectedMonth(addMonths(month, 1));
     });
-    window.addEventListener(MONTH_EVENT, sync);
+    window.addEventListener(MONTH_EVENT, (e) => {
+      month = (e as CustomEvent<string>).detail;
+      sync();
+    });
     sync();
   }
 </script>

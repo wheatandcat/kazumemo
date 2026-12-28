@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ timezoneId: 'Asia/Tokyo' });
+
 /**
  * 未捕捉の例外と、自オリジン由来の console.error を集める。
  * Google Fonts など外部オリジンのエラーはフレークを避けるため対象外にする。
@@ -81,6 +83,8 @@ for (const target of targets) {
 test('ユーザー追加 → 項目追加 → タップで +1 が反映される', async ({ page, baseURL }) => {
   const errors = collectErrors(page, baseURL!);
 
+  await page.clock.setFixedTime(new Date('2026-12-31T23:59:59+09:00'));
+
   // ユーザーを追加
   await open(page, '/users/');
   await page.locator('#user-name').fill('スモーク');
@@ -104,6 +108,24 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
   await counter.click();
   await expect(counter.locator('.badge')).toHaveText('1');
   await expect(card.locator('.item-total b')).toHaveText('1');
+  // 開いたまま年をまたいだ直後のタップは新しい月に入る。
+  await page.clock.setFixedTime(new Date('2027-01-01T00:00:01+09:00'));
+  await counter.click();
+  await expect(page.locator('[data-month-label]')).toHaveText('2027年1月');
+  await expect(counter.locator('.badge')).toHaveText('1');
+  await counter.click();
+  await expect(counter.locator('.badge')).toHaveText('2');
+  // 自動切替の翌月にタブが再生成されても、その月に記録する。
+  await page.clock.setFixedTime(new Date('2027-02-01T08:00:00+09:00'));
+  await page.reload();
+  await expect(page.locator('[data-month-label]')).toHaveText('2027年2月');
+  await expect(counter.locator('.badge')).toHaveText('0');
+  await counter.click();
+  await expect(counter.locator('.badge')).toHaveText('1');
+  await page.getByRole('button', { name: '前の月' }).click();
+  await expect(counter.locator('.badge')).toHaveText('2');
+  await page.getByRole('button', { name: '前の月' }).click();
+  await expect(counter.locator('.badge')).toHaveText('1');
   const itemHref = await card.locator('a.item-name').getAttribute('href');
 
   // 詳細画面にも回数が反映される
@@ -117,6 +139,22 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
 
   await page.waitForLoadState('networkidle').catch(() => undefined);
   expect(errors, 'ブラウザでエラーが発生している').toEqual([]);
+});
+
+test('月をまたいで復帰すると今月だけが切り替わる', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-31T23:59:59+09:00'));
+  await open(page, '/');
+  const label = page.locator('[data-month-label]');
+  await expect(label).toHaveText('2026年12月');
+
+  await page.clock.setFixedTime(new Date('2027-01-01T00:00:01+09:00'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(label).toHaveText('2027年1月');
+
+  await page.getByRole('button', { name: '前の月' }).click();
+  await page.clock.setFixedTime(new Date('2027-02-01T08:00:00+09:00'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(label).toHaveText('2026年12月');
 });
 
 test('/version.json がコミットSHAを返す', async ({ request }) => {

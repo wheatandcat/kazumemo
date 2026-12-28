@@ -75,7 +75,9 @@ export function getSelectedMonth(): string {
 
 export function setSelectedMonth(month: string): void {
   try {
-    sessionStorage.setItem(STORAGE_KEY, month);
+    // 今月は保存せず、次に画面を開いた時点の暦月に追従する。
+    if (month === currentMonth()) sessionStorage.removeItem(STORAGE_KEY);
+    else sessionStorage.setItem(STORAGE_KEY, month);
   } catch {
     // 保存できなくても画面内では切り替える
   }
