@@ -42,7 +42,9 @@ const { editInProfile = false } = Astro.props;
       </div>
     </div>
     <div class="hbars" role="img" id="hbars"></div>
-    <p class="note" id="hbars-empty" hidden>参加している項目はありません。</p>
+    <p class="note" id="hbars-empty" hidden></p>
+    <button type="button" class="btn-secondary" id="zero-toggle" aria-controls="zero-hbars" aria-expanded="false" hidden></button>
+    <div class="hbars" role="img" id="zero-hbars" hidden></div>
   </section>
 
   <section class="card stats">

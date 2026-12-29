@@ -68,6 +68,8 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
   const sheet = byId<HTMLDialogElement>('edit-sheet');
   const editForm = byId<HTMLFormElement>('edit-form');
   const editName = byId<HTMLInputElement>('edit-name');
+  const zeroToggle = byId('zero-toggle');
+  let showZeros = false;
   let tab: Tab = 'today';
   let range: 'month' | 'day' = 'month';
   let snap: Snapshot | null = null;
@@ -99,20 +101,32 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
     const heading = `${period}の内訳　計${total}回`;
     byId('breakdown-title').textContent = heading;
     const max = Math.max(1, ...rows.map((r) => r.value));
-    const box = byId('hbars');
-    box.hidden = rows.length === 0;
-    byId('hbars-empty').hidden = rows.length > 0;
+    const recorded = day ? rows.filter((r) => r.value > 0) : rows;
+    const zeros = day ? rows.filter((r) => r.value === 0) : [];
+    const empty = byId('hbars-empty');
+    empty.hidden = recorded.length > 0;
+    empty.textContent = rows.length === 0 ? '参加している項目はありません。'
+      : tab === 'today' ? '今日はまだ記録がありません' : '昨日の記録はありません';
+
+    if (!zeros.length) showZeros = false;
+    zeroToggle.hidden = zeros.length === 0;
+    zeroToggle.textContent = `0回の項目（${zeros.length}）を${showZeros ? '閉じる' : '表示'}`;
+    zeroToggle.setAttribute('aria-expanded', String(showZeros));
+
     const dateDetail = period === periodLabel ? '' : `（${periodLabel}）`;
-    box.setAttribute('aria-label', `${heading}${dateDetail}：${rows.map((r) => `${r.name} ${r.value}回`).join('、')}`);
-    box.replaceChildren(
-      ...rows.map((r) => {
+    function renderBars(box: HTMLElement, values: typeof rows) {
+      box.hidden = values.length === 0;
+      box.setAttribute('aria-label', `${heading}${dateDetail}：${values.map((r) => `${r.name} ${r.value}回`).join('、')}`);
+      box.replaceChildren(...values.map((r) => {
         const row = fromTemplate('tpl-hbar');
         part(row, 'name').textContent = r.name;
         part(row, 'fill').style.width = `${Math.round((r.value / max) * 100)}%`;
         part(row, 'value').textContent = String(r.value);
         return row;
-      }),
-    );
+      }));
+    }
+    renderBars(byId('hbars'), recorded);
+    renderBars(byId('zero-hbars'), showZeros ? zeros : []);
     for (const t of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
       t.setAttribute('aria-selected', String(t.dataset.tab === tab));
     }
@@ -203,6 +217,7 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
     t.addEventListener('click', () => {
       const value = t.dataset.tab;
       if (!value || !Object.hasOwn(TAB_LABELS, value)) return;
+      if (tab !== value) showZeros = false;
       tab = value as Tab;
       render();
     });
@@ -213,6 +228,12 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
       render();
     });
   }
+
+  zeroToggle.addEventListener('click', () => {
+    if (!snap || !user) return;
+    showZeros = !showZeros;
+    render();
+  });
 
   // ---- 編集シート ----
   const resetDelete = bindDangerButton(byId<HTMLButtonElement>('delete-btn'), async () => {
@@ -252,6 +273,7 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
 
   return {
     setUserId(next) {
+      if (id !== next) showZeros = false;
       id = next;
       render();
     },

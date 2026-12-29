@@ -93,6 +93,9 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
   const userRow = page.locator('#user-list .user-row');
   await expect(userRow).toContainText('スモーク');
   const userHref = await userRow.getAttribute('href');
+  await open(page, userHref!);
+  await expect(page.getByText('参加している項目はありません。')).toBeVisible();
+  await expect(page.locator('#zero-toggle')).toBeHidden();
 
   // 項目を追加（ユーザーは初期状態で全員選択されている）
   await open(page, '/items/new/');
@@ -145,6 +148,13 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
     await page.getByRole('tab', { name: tab, exact: true }).click();
     const heading = `${period}の内訳　計${total}回`;
     await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    if (tab === '昨日') {
+      await expect(page.getByText('昨日の記録はありません')).toBeVisible();
+      await expect(page.getByRole('button', { name: '0回の項目（1）を表示' })).toBeVisible();
+      await expect(page.locator('#hbars')).toBeHidden();
+      continue;
+    }
+    await expect(page.locator('#zero-toggle')).toBeHidden();
     await expect(page.locator('#hbars')).toHaveAccessibleName(new RegExp(`${period}の内訳\\s+計${total}回`));
     await expect(page.locator('#hbars .hbar-value')).toHaveText(total);
   }
@@ -186,7 +196,7 @@ test('狭い画面で両方のユーザー画面に期間と内訳の合計が�
   // 大きな合計も通常の復元経路から用意する。今日の4回は2項目に分ける。
   const fields = { createdAt: today, updatedAt: today, deletedAt: null, syncedAt: 0 };
   const user = { ...fields, id: 'user', name: 'スモーク', color: '#667755' };
-  const items = ['掃除', '洗濯'].map((name, i) => ({
+  const items = ['掃除', '洗濯', '買い物'].map((name, i) => ({
     ...fields, id: name, name, userIds: [user.id], tagIds: [], sortOrder: i,
   }));
   function events(date: string, itemId: string, count: number) {
@@ -217,14 +227,30 @@ test('狭い画面で両方のユーザー画面に期間と内訳の合計が�
     }
     const tabs = page.getByRole('tablist', { name: '期間' });
     for (const [period, total, rows] of [
-      ['今日', 4, ['3', '1']], ['昨日', 0, ['0', '0']],
-      ['今月', 100, ['97', '3']], ['先月', 1000, ['1000', '0']],
+      ['今日', 4, ['3', '1']], ['昨日', 0, []],
+      ['今月', 100, ['97', '3', '0']], ['先月', 1000, ['1000', '0', '0']],
     ] as const) {
       if (period !== '今日') await tabs.getByRole('tab', { name: period }).click();
       const heading = page.getByRole('heading', { name: `${period}の内訳　計${total}回` });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(tabs).toBeInViewport({ ratio: 1 });
       await expect(page.locator('#hbars .hbar-value')).toHaveText([...rows]);
+      const toggle = page.locator('#zero-toggle');
+      if (period === '今日' || period === '昨日') {
+        const names = period === '今日' ? ['買い物'] : ['掃除', '洗濯', '買い物'];
+        await expect(toggle).toHaveAccessibleName(`0回の項目（${names.length}）を表示`);
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.locator('#zero-hbars')).toBeHidden();
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator('#zero-hbars')).toBeVisible();
+        await expect(page.locator('#zero-hbars .hbar-name')).toHaveText(names);
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.locator('#zero-hbars')).toBeHidden();
+      } else {
+        await expect(toggle).toBeHidden();
+      }
       const h = (await heading.boundingBox())!;
       const t = (await tabs.boundingBox())!;
       expect(h.x + h.width <= t.x || h.y + h.height <= t.y).toBe(true);
