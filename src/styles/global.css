@@ -992,6 +992,7 @@ a {
 
 .is-solo .item-card {
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   padding: 8px 10px 10px;
 }
@@ -1003,6 +1004,14 @@ a {
 
 .is-solo .item-name {
   font-size: 15px;
+}
+
+.is-solo .item-name span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .is-solo .item-total {
