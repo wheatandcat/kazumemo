@@ -26,8 +26,8 @@ type Options = {
   onDeleted: () => void;
 };
 
-type Tab = 'today' | 'yesterday' | 'month' | 'prev';
-const TABS: Tab[] = ['today', 'yesterday', 'month', 'prev'];
+const TAB_LABELS = { today: '今日', yesterday: '昨日', month: '今月', prev: '先月' };
+type Tab = keyof typeof TAB_LABELS;
 
 function signed(n: number): string {
   if (n > 0) return `+${n}`;
@@ -94,11 +94,16 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
         value: day ? dayCount(s, u, item.id, day) : countOf(s, target, item.id, u.id),
       }))
       .sort((a, b) => b.value - a.value);
+    const total = rows.reduce((sum, row) => sum + row.value, 0);
+    const period = !day && month !== thisMonth ? periodLabel : TAB_LABELS[tab];
+    const heading = `${period}の内訳　計${total}回`;
+    byId('breakdown-title').textContent = heading;
     const max = Math.max(1, ...rows.map((r) => r.value));
     const box = byId('hbars');
     box.hidden = rows.length === 0;
     byId('hbars-empty').hidden = rows.length > 0;
-    box.setAttribute('aria-label', `項目別のカウント（${periodLabel}）：${rows.map((r) => `${r.name} ${r.value}回`).join('、')}`);
+    const dateDetail = period === periodLabel ? '' : `（${periodLabel}）`;
+    box.setAttribute('aria-label', `${heading}${dateDetail}：${rows.map((r) => `${r.name} ${r.value}回`).join('、')}`);
     box.replaceChildren(
       ...rows.map((r) => {
         const row = fromTemplate('tpl-hbar');
@@ -196,7 +201,9 @@ export function mountUserDetail(opts: Options): { setUserId(id: string | null): 
 
   for (const t of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
     t.addEventListener('click', () => {
-      tab = TABS.find((x) => x === t.dataset.tab) ?? 'today';
+      const value = t.dataset.tab;
+      if (!value || !Object.hasOwn(TAB_LABELS, value)) return;
+      tab = value as Tab;
       render();
     });
   }
