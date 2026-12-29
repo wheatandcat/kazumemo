@@ -104,6 +104,12 @@ import Base from '../layouts/Base.astro';
     </div>
   </template>
 
+  <template id="tpl-solo-counter">
+    <button type="button" class="counter">
+      <span data-part="count"></span><small>回</small>
+    </button>
+  </template>
+
   <template id="tpl-no-members">
     <p class="note">ユーザーがいません。項目名をタップして追加できます。</p>
   </template>
@@ -177,7 +183,7 @@ import Base from '../layouts/Base.astro';
   let pending: Snapshot | null = null;
   let lastDragEnd = 0;
 
-  // カードの長押し（アイコン以外）で並び替え。アイコンの長押しは −1 なので対象外にする
+  // カウントボタンの長押しは −1、それ以外の長押しは並び替えに使う
   const isDragging = bindSortable(list, {
     item: '.item-card',
     ignore: '.counter',
@@ -258,14 +264,20 @@ import Base from '../layouts/Base.astro';
       const users = cardMembers(s, item);
       if (users.length === 0) members.append(fromTemplate('tpl-no-members'));
       for (const user of users) {
-        const member = fromTemplate('tpl-member');
-        setColor(member, user.color);
-        const btn = part(member, 'btn');
+        let btn: HTMLElement;
+        if (solo) {
+          btn = fromTemplate('tpl-solo-counter');
+          members.append(btn);
+        } else {
+          const member = fromTemplate('tpl-member');
+          part(member, 'initial').textContent = initialOf(user.name);
+          part(member, 'name').textContent = user.name;
+          btn = part(member, 'btn');
+          members.append(member);
+        }
+        setColor(btn, user.color);
         btn.dataset.user = user.id;
-        part(member, 'initial').textContent = initialOf(user.name);
-        part(member, 'name').textContent = user.name;
         bindCounter(btn, (delta) => count(btn, item, user, delta));
-        members.append(member);
       }
       list.append(card);
     }

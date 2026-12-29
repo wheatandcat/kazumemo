@@ -149,6 +149,30 @@ test('ユーザー追加 → 項目追加 → タップで +1 が反映される
     await expect(page.locator('#hbars .hbar-value')).toHaveText(total);
   }
 
+  // 同じ項目を1人用に切り替えると、回数そのものがボタンになる
+  await open(page, '/users/');
+  await expect(userRow).toContainText('スモーク');
+  await page.locator('#solo-switch').click();
+  await page.locator('#solo-apply').click();
+  await expect(page.locator('#solo-switch')).toBeChecked();
+  await open(page, '/');
+  await expect(counter).toHaveText('1回');
+  await expect(counter).toHaveAccessibleName('スモーク：テスト項目 1回。タップで1回追加、長押しで1回減らす');
+  await expect(card.locator('.badge, [data-part="initial"]')).toHaveCount(0);
+  await counter.press('-');
+  await expect(counter).toHaveText('0回');
+  await counter.tap();
+  await expect(counter).toHaveText('1回');
+  await counter.press('Enter');
+  await expect(counter).toHaveText('2回');
+
+  await open(page, '/users/');
+  await expect(page.locator('#solo-switch')).toBeChecked();
+  await page.locator('#solo-switch').uncheck();
+  await open(page, '/');
+  await expect(counter.locator('.badge')).toHaveText('2');
+  await expect(counter.locator('[data-part="initial"]')).toHaveText('ス');
+
   await page.waitForLoadState('networkidle').catch(() => undefined);
   expect(errors, 'ブラウザでエラーが発生している').toEqual([]);
 });
@@ -206,6 +230,89 @@ test('狭い画面で両方のユーザー画面に期間と内訳の合計が�
       expect(h.x + h.width <= t.x || h.y + h.height <= t.y).toBe(true);
     }
   }
+});
+
+test('1人用の8項目が2列で押せ、回数ボタンと余白の長押しを使い分けられる', async ({ page }) => {
+  const at = Date.parse('2026-12-15T12:00:00+09:00');
+  await page.clock.setFixedTime(new Date(at));
+  const counts = [0, 10, 100, 0, 0, 0, 0, 0];
+  const fields = { createdAt: at, updatedAt: at, deletedAt: null, syncedAt: 0 };
+  const user = { ...fields, id: 'solo', name: 'スモーク', color: '#457844' };
+  const items = counts.map((_, i) => ({
+    ...fields, id: `item-${i}`, name: `項目${i + 1}`, userIds: [user.id], tagIds: [], sortOrder: i,
+  }));
+  const events = counts.flatMap((count, i) => Array.from({ length: count }, (_, n) => ({
+    id: `event-${i}-${n}`, itemId: items[i].id, userId: user.id, month: '2026-12',
+    delta: 1, at: at - count + n, deviceId: 'smoke', syncedAt: 0,
+  })));
+  await open(page, '/users/');
+  await page.locator('#import-file').setInputFiles({
+    name: 'smoke.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ app: 'kazumemo', schemaVersion: 3, exportedAt: at, users: [user], items, tags: [], events })),
+  });
+  await expect(page.locator('#user-count')).toHaveText('登録済み・1人');
+  await page.locator('#solo-switch').click();
+  await page.locator('#solo-apply').click();
+  await expect(page.locator('#solo-switch')).toBeChecked();
+  await open(page, '/');
+
+  const cards = page.locator('.is-solo .item-card');
+  const buttons = cards.locator('.counter');
+  await expect(buttons).toHaveText(counts.map((count) => `${count}回`));
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  // 座標を直接調べ、Playwright の自動スクロールで固定バーとの重なりを見逃さない。
+  const centers = await buttons.evaluateAll((buttons) => buttons.map((button) => {
+    const rect = button.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const card = button.closest('.item-card')!.getBoundingClientRect();
+    const fits = Array.from(button.children).every((part) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      const text = range.getBoundingClientRect();
+      return text.width > 0 && text.height > 0 && text.left >= rect.left && text.right <= rect.right
+        && text.top >= rect.top && text.bottom <= rect.bottom;
+    });
+    return { x, y, fits: fits && rect.left >= card.left && rect.right <= card.right,
+      reachable: button.contains(document.elementFromPoint(x, y)) };
+  }));
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  for (let i = 0; i < centers.length; i += 2) {
+    const [left, right] = centers.slice(i, i + 2);
+    expect(left.x).toBeLessThan(right.x);
+    expect(left.y).toBe(right.y);
+    if (i > 0) expect(left.y).toBeGreaterThan(centers[i - 2].y);
+    for (const center of [left, right]) {
+      expect(center.reachable).toBe(true);
+      expect(center.fits).toBe(true);
+    }
+  }
+  await page.touchscreen.tap(centers[7].x, centers[7].y);
+  await expect(buttons.nth(7)).toHaveText('1回');
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  // 10回のボタンを長押しして離しても、減算は1回だけ。
+  await buttons.nth(1).click({ delay: 650 });
+  await expect(buttons.nth(1)).toHaveText('9回');
+
+  // 同じカードの左余白を長押しし、先頭カードの左半分へ移動する。
+  const source = await cards.nth(1).boundingBox();
+  const first = await cards.first().boundingBox();
+  await page.mouse.move(source!.x + 5, source!.y + source!.height / 2);
+  await page.mouse.down();
+  await expect(cards.nth(1)).toHaveClass(/is-dragging/);
+  await page.mouse.move(first!.x + first!.width / 4, first!.y + first!.height / 2);
+  await page.mouse.up();
+  await expect(cards.locator('.item-name')).toHaveText([items[1].name, items[0].name, ...items.slice(2).map((item) => item.name)]);
+  await expect(buttons).toHaveText(['9回', '0回', '100回', '0回', '0回', '0回', '0回', '1回']);
+
+  // ドラッグ直後のクリック抑止が解けた後、並び替えた項目名をタップする。
+  await expect(async () => {
+    await cards.first().locator('.item-name').tap({ timeout: 1000 });
+    await expect(page).toHaveURL(/\/items\/detail\/\?id=item-1$/, { timeout: 1000 });
+  }).toPass({ timeout: 5000 });
+  await expect(page.locator('#name')).toHaveText(items[1].name);
+  await expect(page.locator('#total')).toHaveText('9');
 });
 
 test('月をまたいで復帰すると今月だけが切り替わる', async ({ page }) => {
