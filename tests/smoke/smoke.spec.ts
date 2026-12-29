@@ -258,14 +258,13 @@ test('狭い画面で両方のユーザー画面に期間と内訳の合計が�
   }
 });
 
-test('1人用の8項目が2列で押せ、回数ボタンと余白の長押しを使い分けられる', async ({ page }) => {
+async function openSoloList(page: Page, names: string[], counts: number[]) {
   const at = Date.parse('2026-12-15T12:00:00+09:00');
   await page.clock.setFixedTime(new Date(at));
-  const counts = [0, 10, 100, 0, 0, 0, 0, 0];
   const fields = { createdAt: at, updatedAt: at, deletedAt: null, syncedAt: 0 };
   const user = { ...fields, id: 'solo', name: 'スモーク', color: '#457844' };
-  const items = counts.map((_, i) => ({
-    ...fields, id: `item-${i}`, name: `項目${i + 1}`, userIds: [user.id], tagIds: [], sortOrder: i,
+  const items = names.map((name, i) => ({
+    ...fields, id: `item-${i}`, name, userIds: [user.id], tagIds: [], sortOrder: i,
   }));
   const events = counts.flatMap((count, i) => Array.from({ length: count }, (_, n) => ({
     id: `event-${i}-${n}`, itemId: items[i].id, userId: user.id, month: '2026-12',
@@ -281,6 +280,58 @@ test('1人用の8項目が2列で押せ、回数ボタンと余白の長押し�
   await page.locator('#solo-apply').click();
   await expect(page.locator('#solo-switch')).toBeChecked();
   await open(page, '/');
+  return items;
+}
+
+test('1人用の長い項目名は2行まで表示し、同じ行の回数ボタンがそろう', async ({ page }) => {
+  const names = ['洗濯', 'あいうえお'.repeat(3), 'かきくけこ'.repeat(6), 'W8'.repeat(15), '掃除', '料理'];
+  await openSoloList(page, names, names.map(() => 0));
+  const cards = page.locator('.is-solo .item-card');
+  await expect(cards.locator('.item-name span')).toHaveText(names);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  // 短い名前だけの行は、変更前の1行表示と同じ高さを保つ。
+  const shortCard = cards.nth(4);
+  const oldStyle = await page.addStyleTag({ content: `
+    .is-solo .item-card { justify-content: normal; }
+    .is-solo .item-name span { display: block; white-space: nowrap; overflow-wrap: normal; -webkit-line-clamp: none; }
+  ` });
+  const oldHeight = (await shortCard.boundingBox())!.height;
+  await oldStyle.evaluate((style) => style.parentNode!.removeChild(style));
+
+  const layout = await cards.evaluateAll((cards) => cards.map((card) => {
+    const label = card.querySelector<HTMLElement>('.item-name span')!;
+    const rect = card.getBoundingClientRect();
+    const text = label.getBoundingClientRect();
+    const style = getComputedStyle(label);
+    return {
+      height: rect.height, buttonTop: card.querySelector('.counter')!.getBoundingClientRect().top,
+      labelHeight: text.height, clipped: label.scrollHeight > label.clientHeight,
+      fitsWidth: text.left >= rect.left && text.right <= rect.right && label.scrollWidth <= label.clientWidth,
+      clamp: style.webkitLineClamp, overflow: style.overflow,
+    };
+  }));
+  const [short, full, long, ascii] = layout;
+  for (const label of [full, long, ascii]) {
+    expect(label.labelHeight).toBeCloseTo(2 * short.labelHeight, 0);
+    expect(label.fitsWidth).toBe(true);
+  }
+  expect(full.clipped).toBe(false);
+  for (const label of [long, ascii]) {
+    expect(label.clipped).toBe(true);
+    expect(label.clamp).toBe('2');
+    expect(label.overflow).toBe('hidden');
+  }
+  for (let i = 0; i < layout.length; i += 2) {
+    expect(layout[i].height).toBe(layout[i + 1].height);
+    expect(layout[i].buttonTop).toBe(layout[i + 1].buttonTop);
+  }
+  expect(layout[4].height).toBe(oldHeight);
+});
+
+test('1人用の8項目が2列で押せ、回数ボタンと余白の長押しを使い分けられる', async ({ page }) => {
+  const counts = [0, 10, 100, 0, 0, 0, 0, 0];
+  const items = await openSoloList(page, counts.map((_, i) => `項目${i + 1}`), counts);
 
   const cards = page.locator('.is-solo .item-card');
   const buttons = cards.locator('.counter');
